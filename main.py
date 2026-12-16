@@ -38,14 +38,15 @@ def is_admin(user_id: int) -> bool:
 
 
 def admin_keyboard():
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="📩 پیام‌های ناشناس"), KeyboardButton(text="📝 ثبت پست جدید")],
-            [KeyboardButton(text="🔴 اعلام شروع لایو"), KeyboardButton(text="ℹ️ راهنما")],
-            [KeyboardButton(text="❌ لغو عملیات")],
-        ],
-        resize_keyboard=True,
-    )
+    # Telegram Bot API doesn't support custom button background colors.
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📩 پیام‌های ناشناس", callback_data="admin:inbox"),
+         InlineKeyboardButton(text="🔗 لینک چت ناشناس", callback_data="admin:link")],
+        [InlineKeyboardButton(text="📝 ثبت پست", callback_data="admin:post"),
+         InlineKeyboardButton(text="🔴 اعلام لایو", callback_data="admin:live")],
+        [InlineKeyboardButton(text="ℹ️ راهنما", callback_data="admin:help"),
+         InlineKeyboardButton(text="✖️ لغو", callback_data="admin:cancel")],
+    ])
 
 
 def url_button(label: str, url: str):
@@ -70,13 +71,23 @@ async def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS blocked_users (
+            user_id INTEGER PRIMARY KEY,
+            blocked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    try:
+        await db.execute("ALTER TABLE anon_messages ADD COLUMN source_message_id INTEGER")
+    except Exception:
+        pass
     await db.commit()
 
 
-async def store_anon(sender_id: int) -> int:
+async def store_anon(sender_id: int, source_message_id: int) -> int:
     cur = await db.execute(
-        "INSERT INTO anon_messages(sender_id, sender_chat_id) VALUES (?, ?)",
-        (sender_id, sender_id),
+        "INSERT INTO anon_messages(sender_id, sender_chat_id, source_message_id) VALUES (?, ?, ?)",
+        (sender_id, sender_id, source_message_id),
     )
     await db.commit()
     return cur.lastrowid
@@ -88,6 +99,19 @@ async def sender_for(message_id: int):
     )
     row = await cur.fetchone()
     return row[0] if row else None
+
+
+async def anon_record(message_id: int):
+    cur = await db.execute(
+        "SELECT sender_id, sender_chat_id, source_message_id FROM anon_messages WHERE id = ?",
+        (message_id,),
+    )
+    return await cur.fetchone()
+
+
+async def is_blocked(user_id: int) -> bool:
+    cur = await db.execute("SELECT 1 FROM blocked_users WHERE user_id = ?", (user_id,))
+    return await cur.fetchone() is not None
 
 
 async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
@@ -102,23 +126,14 @@ async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
 async def start(message: Message, bot: Bot):
     payload = (message.text or "").partition(" ")[2].strip()
     if is_admin(message.from_user.id):
-        await message.answer(
-            "سلام! به پنل مدیریت ربات آرمین عزیزی خوش آمدی.\n"
-            "از دکمه‌های زیر برای مدیریت پیام‌ها، پست‌ها و لایو استفاده کن.",
-            reply_markup=admin_keyboard(),
-        )
+        await message.answer("سلام 👋\\nچیکار داریم؟", reply_markup=admin_keyboard())
         return
 
     if payload == "anon":
-        await message.answer(
-            "✉️ پیام ناشناست رو همین‌جا بفرست.\n"
-            "می‌تونی متن، عکس، ویدیو یا ویس ارسال کنی. "
-            "نام و آیدی تلگرامت در اعلان مدیران نمایش داده نمی‌شه."
-        )
+        await message.answer("پیام ناشناست رو برام بفرست 💌")
     else:
         await message.answer(
-            "سلام! 👋\n"
-            "برای فرستادن پیام ناشناس به آرمین، از لینک اختصاصی چت ناشناس وارد شو."
+            "سلام 👋\\nبرای فرستادن پیام ناشناس، از لینک چت ناشناس وارد شو."
         )
 
 
@@ -127,6 +142,32 @@ async def panel(message: Message):
     if not is_admin(message.from_user.id):
         return
     await message.answer("پنل مدیریت:", reply_markup=admin_keyboard())
+
+
+@dp.callback_query(F.data.startswith("admin:"))
+async def admin_menu_action(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("این بخش مخصوص ادمین‌هاست.", show_alert=True)
+        return
+    action = callback.data.split(":", 1)[1]
+    await callback.answer()
+    if action == "inbox":
+        cur = await db.execute("SELECT COUNT(*) FROM anon_messages")
+        count = (await cur.fetchone())[0]
+        await callback.message.answer(f"تا الان {count} تا پیام ناشناس ثبت شده 📩")
+    elif action == "link":
+        await callback.message.answer("لینک چت ناشناس آرمین 👇\\nhttps://t.me/Arminazizibot?start=anon")
+    elif action == "post":
+        states[callback.from_user.id] = {"step": "post_photo"}
+        await callback.message.answer("عکس پست رو بفرست 🖼")
+    elif action == "live":
+        states[callback.from_user.id] = {"step": "live_photo"}
+        await callback.message.answer("عکس کاور لایو رو بفرست؛ اگه نداری بنویس «بدون عکس».")
+    elif action == "help":
+        await callback.message.answer("پیام ناشناس، ثبت پست و اعلام لایو از همین دکمه‌ها انجام می‌شه.")
+    elif action == "cancel":
+        states.pop(callback.from_user.id, None)
+        await callback.message.answer("باشه، لغو شد.", reply_markup=admin_keyboard())
 
 
 @dp.message(F.text == "ℹ️ راهنما")
@@ -279,32 +320,69 @@ async def handle_messages(message: Message, bot: Bot):
     if message.text and message.text.startswith("/"):
         return
 
-    msg_id = await store_anon(user_id)
+    if await is_blocked(user_id):
+        await message.answer("فعلاً امکان فرستادن پیام از این ربات رو نداری.")
+        return
+
+    msg_id = await store_anon(user_id, message.message_id)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="↩️ پاسخ به این پیام", callback_data=f"reply:{msg_id}")]
+        [InlineKeyboardButton(text="👁 دیدن پیام", callback_data=f"view:{msg_id}")],
+        [InlineKeyboardButton(text="💬 جواب دادن", callback_data=f"reply:{msg_id}"),
+         InlineKeyboardButton(text="🚫 بلاک", callback_data=f"block:{msg_id}")]
     ])
     sent = False
     for admin_id in ADMIN_IDS:
         try:
             await bot.send_message(
                 admin_id,
-                f"📩 پیام ناشناس جدید\nکد پیام: #{msg_id}\n\n"
-                "هویت فرستنده در این اعلان نمایش داده نمی‌شود.",
+                f"📩 یه پیام ناشناس جدید داری\\nشماره: #{msg_id}",
                 reply_markup=keyboard,
-            )
-            await bot.copy_message(
-                chat_id=admin_id,
-                from_chat_id=message.chat.id,
-                message_id=message.message_id,
             )
             sent = True
         except Exception as exc:
-            log.warning("Forward to admin %s failed: %s", admin_id, exc)
+            log.warning("Notify admin %s failed: %s", admin_id, exc)
 
     if sent:
-        await message.answer("✅ پیامت به‌صورت ناشناس ارسال شد.")
+        await message.answer("پیامت رسید 💌")
     else:
-        await message.answer("فعلاً امکان ارسال پیام وجود نداره. کمی بعد دوباره امتحان کن.")
+        await message.answer("الان ارسال نشد؛ یه کم دیگه دوباره امتحان کن.")
+
+
+
+@dp.callback_query(F.data.startswith("view:"))
+async def view_anon(callback: CallbackQuery, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("دسترسی نداری.", show_alert=True)
+        return
+    anon_id = int(callback.data.split(":", 1)[1])
+    record = await anon_record(anon_id)
+    if not record:
+        await callback.answer("این پیام پیدا نشد.", show_alert=True)
+        return
+    _, source_chat_id, source_message_id = record
+    if not source_message_id:
+        await callback.answer("پیام در دسترس نیست.", show_alert=True)
+        return
+    await bot.copy_message(chat_id=callback.from_user.id,
+                           from_chat_id=source_chat_id,
+                           message_id=source_message_id)
+    await callback.answer("فرستادم.")
+
+
+@dp.callback_query(F.data.startswith("block:"))
+async def block_anon_sender(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("دسترسی نداری.", show_alert=True)
+        return
+    anon_id = int(callback.data.split(":", 1)[1])
+    target = await sender_for(anon_id)
+    if not target:
+        await callback.answer("این پیام پیدا نشد.", show_alert=True)
+        return
+    await db.execute("INSERT OR IGNORE INTO blocked_users(user_id) VALUES (?)", (target,))
+    await db.commit()
+    await callback.message.answer("این کاربر بلاک شد 🚫")
+    await callback.answer("بلاک شد.")
 
 
 @dp.callback_query(F.data.startswith("reply:"))
