@@ -12,6 +12,6 @@ services:
       - key: ADMIN_IDS
         value: 185081165,8608989031
       - key: CHANNEL_ID
-        value: "@tec_show"
+        value: "@sjjsjshsbns"
       - key: DB_PATH
         value: data/bot.db
