@@ -13,7 +13,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, KeyboardButton
+    ReplyKeyboardRemove
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -38,14 +38,26 @@ def is_admin(user_id: int) -> bool:
 
 
 def admin_keyboard():
-    # Telegram Bot API doesn't support custom button background colors.
+    # Telegram doesn't allow bots to set custom inline-button background colors.
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📩 پیام‌های ناشناس", callback_data="admin:inbox"),
          InlineKeyboardButton(text="🔗 لینک چت ناشناس", callback_data="admin:link")],
         [InlineKeyboardButton(text="📝 ثبت پست", callback_data="admin:post"),
          InlineKeyboardButton(text="🔴 اعلام لایو", callback_data="admin:live")],
-        [InlineKeyboardButton(text="ℹ️ راهنما", callback_data="admin:help"),
-         InlineKeyboardButton(text="✖️ لغو", callback_data="admin:cancel")],
+    ])
+
+
+def cancel_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ بی‌خیال", callback_data="flow:cancel")]
+    ])
+
+
+def join_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="عضویت در کانال اول", url="https://t.me/tec_show")],
+        [InlineKeyboardButton(text="عضویت در کانال دوم", url="https://t.me/Vasetearminazizi")],
+        [InlineKeyboardButton(text="✅ عضو شدم", callback_data="join:check")],
     ])
 
 
@@ -122,18 +134,66 @@ async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
             log.warning("Could not message admin %s: %s", admin_id, exc)
 
 
+REQUIRED_CHANNELS = ("@tec_show", "@Vasetearminazizi")
+
+
+async def user_joined_required_channels(bot: Bot, user_id: int) -> bool:
+    for channel in REQUIRED_CHANNELS:
+        try:
+            member = await bot.get_chat_member(channel, user_id)
+            if member.status in {"left", "kicked"}:
+                return False
+        except Exception as exc:
+            log.warning("Membership check failed for %s: %s", channel, exc)
+            return False
+    return True
+
+
+@dp.callback_query(F.data == "join:check")
+async def check_join(callback: CallbackQuery, bot: Bot):
+    if await user_joined_required_channels(bot, callback.from_user.id):
+        states[callback.from_user.id] = {"step": "anon_message"}
+        await callback.message.answer("دمت گرم 👌 حالا پیام ناشناست رو بفرست 💌")
+        await callback.answer("عضویتت تأیید شد.")
+    else:
+        await callback.answer("هنوز عضو هر دو کانال نشدی.", show_alert=True)
+
+
+@dp.callback_query(F.data == "flow:cancel")
+async def cancel_flow(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("این دکمه برای ادمین‌هاست.", show_alert=True)
+        return
+    states.pop(callback.from_user.id, None)
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer("باشه، بی‌خیال شدیم.")
+    await callback.answer()
+
+
 @dp.message(CommandStart())
 async def start(message: Message, bot: Bot):
     payload = (message.text or "").partition(" ")[2].strip()
     if is_admin(message.from_user.id):
-        await message.answer("سلام 👋\\nچیکار داریم؟", reply_markup=admin_keyboard())
+        states.pop(message.from_user.id, None)
+        await message.answer(
+            "سلام 👋\\nچیکار داریم؟",
+            reply_markup=ReplyKeyboardRemove()
+        )
+        await message.answer("پنل آرمین 👇", reply_markup=admin_keyboard())
         return
 
-    if payload == "anon":
+    if payload in {"anon", "1"}:
+        if not await user_joined_required_channels(bot, message.from_user.id):
+            await message.answer(
+                "برای فرستادن پیام، اول عضو این دوتا کانال شو 👇",
+                reply_markup=join_keyboard()
+            )
+            return
+        states[message.from_user.id] = {"step": "anon_message"}
         await message.answer("پیام ناشناست رو برام بفرست 💌")
     else:
         await message.answer(
-            "سلام 👋\\nبرای فرستادن پیام ناشناس، از لینک چت ناشناس وارد شو."
+            "سلام 👋\\nبرای فرستادن پیام ناشناس از لینک اختصاصی آرمین وارد شو."
         )
 
 
@@ -141,7 +201,7 @@ async def start(message: Message, bot: Bot):
 async def panel(message: Message):
     if not is_admin(message.from_user.id):
         return
-    await message.answer("پنل مدیریت:", reply_markup=admin_keyboard())
+    await message.answer("پنل آرمین 👇", reply_markup=admin_keyboard())
 
 
 @dp.callback_query(F.data.startswith("admin:"))
@@ -156,66 +216,13 @@ async def admin_menu_action(callback: CallbackQuery):
         count = (await cur.fetchone())[0]
         await callback.message.answer(f"تا الان {count} تا پیام ناشناس ثبت شده 📩")
     elif action == "link":
-        await callback.message.answer("لینک چت ناشناس آرمین 👇\\nhttps://t.me/Arminazizibot?start=anon")
+        await callback.message.answer("لینک چت ناشناس آرمین 👇\nhttps://t.me/Arminazizibot?start=anon")
     elif action == "post":
         states[callback.from_user.id] = {"step": "post_photo"}
-        await callback.message.answer("عکس پست رو بفرست 🖼")
+        await callback.message.answer("عکس پست رو بفرست 🖼", reply_markup=cancel_keyboard())
     elif action == "live":
         states[callback.from_user.id] = {"step": "live_photo"}
-        await callback.message.answer("عکس کاور لایو رو بفرست؛ اگه نداری بنویس «بدون عکس».")
-    elif action == "help":
-        await callback.message.answer("پیام ناشناس، ثبت پست و اعلام لایو از همین دکمه‌ها انجام می‌شه.")
-    elif action == "cancel":
-        states.pop(callback.from_user.id, None)
-        await callback.message.answer("باشه، لغو شد.", reply_markup=admin_keyboard())
-
-
-@dp.message(F.text == "ℹ️ راهنما")
-async def help_admin(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    await message.answer(
-        "راهنمای پنل:\n"
-        "• پیام‌های ناشناس: نمایش تعداد پیام‌های دریافتی\n"
-        "• ثبت پست جدید: دریافت عکس کاور و لینک پست، سپس انتشار در کانال\n"
-        "• اعلام شروع لایو: دریافت لینک و کاور اختیاری، سپس انتشار در کانال\n"
-        "• برای لغو هر فرایند، دکمه «لغو عملیات» را بزن."
-    )
-
-
-@dp.message(F.text == "❌ لغو عملیات")
-async def cancel_state(message: Message):
-    if is_admin(message.from_user.id):
-        states.pop(message.from_user.id, None)
-        await message.answer("عملیات لغو شد.", reply_markup=admin_keyboard())
-
-
-@dp.message(F.text == "📩 پیام‌های ناشناس")
-async def anon_count(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    cur = await db.execute("SELECT COUNT(*) FROM anon_messages")
-    count = (await cur.fetchone())[0]
-    await message.answer(f"📩 تعداد پیام‌های ناشناس ثبت‌شده: {count}")
-
-
-@dp.message(F.text == "📝 ثبت پست جدید")
-async def new_post(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    states[message.from_user.id] = {"step": "post_photo"}
-    await message.answer("🖼 عکس کاور یا تامبنیل پست رو بفرست.")
-
-
-@dp.message(F.text == "🔴 اعلام شروع لایو")
-async def new_live(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    states[message.from_user.id] = {"step": "live_photo"}
-    await message.answer(
-        "🖼 اول عکس کاور لایو رو بفرست.\n"
-        "اگر کاور نداری، عبارت «بدون عکس» رو بفرست."
-    )
+        await callback.message.answer("عکس کاور لایو رو بفرست؛ اگه نداری بنویس «بدون عکس».", reply_markup=cancel_keyboard())
 
 
 @dp.message()
@@ -237,7 +244,7 @@ async def handle_messages(message: Message, bot: Bot):
             try:
                 await bot.send_message(
                     target,
-                    "💬 پاسخ آرمین به پیام ناشناس شما:\\n\\n" + message.text
+                    "💬 پاسخ آرمین به پیام ناشناس شما:\n\n" + message.text
                 )
                 await message.answer("✅ پاسخ ارسال شد.", reply_markup=admin_keyboard())
             except Exception:
@@ -253,13 +260,13 @@ async def handle_messages(message: Message, bot: Bot):
                 return
             state["photo"] = message.photo[-1].file_id
             state["step"] = "post_link"
-            await message.answer("🔗 حالا لینک پست رو بفرست (باید با https:// شروع بشه).")
+            await message.answer("🔗 حالا لینک پست رو بفرست.", reply_markup=cancel_keyboard())
             return
 
         if step == "post_link":
             url = (message.text or "").strip()
             if not valid_url(url):
-                await message.answer("لینک معتبر نیست. لطفاً لینک کامل با https:// بفرست.")
+                await message.answer("لینک درست نیست؛ دوباره بفرست.", reply_markup=cancel_keyboard())
                 return
             try:
                 await bot.send_photo(
@@ -284,13 +291,13 @@ async def handle_messages(message: Message, bot: Bot):
                 await message.answer("یک عکس بفرست یا بنویس «بدون عکس».")
                 return
             state["step"] = "live_link"
-            await message.answer("🔗 لینک لایو یوتیوب رو بفرست.")
+            await message.answer("🔗 لینک لایو یوتیوب رو بفرست.", reply_markup=cancel_keyboard())
             return
 
         if step == "live_link":
             url = (message.text or "").strip()
             if not valid_url(url):
-                await message.answer("لینک معتبر نیست. لطفاً لینک کامل با https:// بفرست.")
+                await message.answer("لینک درست نیست؛ دوباره بفرست.", reply_markup=cancel_keyboard())
                 return
             caption = "🔴 آرمین عزیزی الان لایوه!\n\nبرای ورود به پخش زنده روی دکمه زیر بزنید."
             try:
@@ -314,10 +321,20 @@ async def handle_messages(message: Message, bot: Bot):
                 await message.answer(f"❌ انتشار انجام نشد. تنظیمات کانال را بررسی کن.\n{exc}")
             return
 
-    # Anonymous inbox: ignore commands and admin messages not in a workflow
+    # Anonymous inbox: users must enter through the anonymous link first.
     if is_admin(user_id):
         return
     if message.text and message.text.startswith("/"):
+        return
+    if not state or state.get("step") != "anon_message":
+        await message.answer("برای فرستادن پیام ناشناس، از لینک چت آرمین وارد شو.")
+        return
+    if not await user_joined_required_channels(bot, user_id):
+        states.pop(user_id, None)
+        await message.answer(
+            "برای فرستادن پیام، اول عضو هر دو کانال شو 👇",
+            reply_markup=join_keyboard()
+        )
         return
 
     if await is_blocked(user_id):
@@ -335,7 +352,7 @@ async def handle_messages(message: Message, bot: Bot):
         try:
             await bot.send_message(
                 admin_id,
-                f"📩 یه پیام ناشناس جدید داری\\nشماره: #{msg_id}",
+                f"📩 یه پیام ناشناس جدید داری\nشماره: #{msg_id}",
                 reply_markup=keyboard,
             )
             sent = True
