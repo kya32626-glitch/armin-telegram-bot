@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 import aiosqlite
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -321,20 +322,22 @@ async def begin_reply(callback: CallbackQuery):
     await callback.answer()
 
 
-# Reply is handled separately before anonymous-message processing.
-@dp.message(F.text, lambda m: m.from_user and m.from_user.id in states and states[m.from_user.id].get("step") == "reply")
-async def send_reply(message: Message, bot: Bot):
-    if not is_admin(message.from_user.id):
-        return
-    state = states.pop(message.from_user.id)
-    try:
-        await bot.send_message(
-            state["target"],
-            "💬 پاسخ آرمین به پیام ناشناس شما:\n\n" + message.text
-        )
-        await message.answer("✅ پاسخ ارسال شد.", reply_markup=admin_keyboard())
-    except Exception:
-        await message.answer("❌ ارسال پاسخ ممکن نشد. ممکنه کاربر ربات رو مسدود کرده باشه.")
+
+async def health(request):
+    return web.json_response({"status": "ok", "service": "armin-telegram-bot"})
+
+
+async def start_health_server():
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.getenv("PORT", "10000"))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    log.info("Health server listening on 0.0.0.0:%s", port)
+    return runner
 
 
 async def main():
@@ -349,9 +352,11 @@ async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     me = await bot.get_me()
     log.info("Bot started as @%s", me.username)
+    runner = await start_health_server()
     try:
         await dp.start_polling(bot)
     finally:
+        await runner.cleanup()
         await db.close()
         await bot.session.close()
 
