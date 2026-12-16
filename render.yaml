@@ -1,0 +1,20 @@
+services:
+  - type: worker
+    name: armin-telegram-bot
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m bot.main
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        value: 185081165,8608989031
+      - key: CHANNEL_ID
+        sync: false
+      - key: DB_PATH
+        value: /var/data/bot.db
+    disk:
+      name: armin-bot-data
+      mountPath: /var/data
+      sizeGB: 1
