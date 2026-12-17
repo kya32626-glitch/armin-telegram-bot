@@ -21,9 +21,10 @@ ADMIN_IDS = {
 }
 DB_PATH = os.getenv("DB_PATH", "data/bot.db")
 BOT_USERNAME = "Arminazizibot"
-# موقتاً فقط کانال تست برای جوین اجباری فعال است.
+# کانال‌های اصلی جوین اجباری
 REQUIRED_CHANNELS = (
-    ("@sjjsjshsbns", "https://t.me/sjjsjshsbns", "کانال تست"),
+    ("@tec_show", "https://t.me/tec_show", "TEC Show"),
+    ("@Vasetearminazizi", "https://t.me/Vasetearminazizi", "Vasete Armin Azizi"),
 )
 
 logging.basicConfig(
@@ -61,15 +62,30 @@ def cancel_keyboard() -> InlineKeyboardMarkup:
 
 
 def join_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="عضویت در کانال تست", url=REQUIRED_CHANNELS[0][1], style="primary")],
-        [InlineKeyboardButton(text="عضو شدم", callback_data="join:check", style="success")],
-    ])
+    rows = [
+        [InlineKeyboardButton(text=f"عضویت در {title}", url=url, style="primary")]
+        for _, url, title in REQUIRED_CHANNELS
+    ]
+    rows.append([InlineKeyboardButton(text="عضو شدم", callback_data="join:check", style="success")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def welcome_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💌 ارسال پیام ناشناس", callback_data="anon:start", style="primary")]
+    ])
+
+
+def anonymous_reply_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="پاسخ به این پیام", callback_data="anon:reply", style="primary")]
+    ])
+
+
+def skip_description_keyboard(kind: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="بدون توضیحات", callback_data=f"skip:{kind}:description", style="success")],
+        [InlineKeyboardButton(text="لغو", callback_data="flow:cancel", style="danger")],
     ])
 
 
@@ -280,6 +296,86 @@ async def cancel_flow(callback: CallbackQuery):
     await callback.answer()
 
 
+@dp.callback_query(F.data == "anon:reply")
+async def anonymous_reply_button(callback: CallbackQuery, bot: Bot):
+    if is_admin(callback.from_user.id):
+        await callback.answer("این دکمه برای کاربرهاست.", show_alert=True)
+        return
+    if await is_blocked(callback.from_user.id):
+        await callback.answer("فعلاً نمی‌تونی پیام بفرستی.", show_alert=True)
+        return
+    if not await user_joined_required_channels(bot, callback.from_user.id):
+        await callback.message.answer(
+            "برای استفاده از ربات وارد کانال‌های زیر شوید 👇",
+            reply_markup=join_keyboard(),
+        )
+        await callback.answer()
+        return
+    states[callback.from_user.id] = {"step": "anon_message"}
+    await callback.message.answer("پیامت رو بفرست 👇")
+    await callback.answer()
+
+
+@dp.callback_query(F.data.in_({"skip:post:description", "skip:live:description"}))
+async def skip_description(callback: CallbackQuery, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("این بخش مخصوص ادمین‌هاست.", show_alert=True)
+        return
+    state = states.get(callback.from_user.id)
+    expected_kind = "post" if callback.data.startswith("skip:post:") else "live"
+    expected_step = f"{expected_kind}_description"
+    if not state or state.get("step") != expected_step:
+        await callback.answer("این مرحله دیگه فعال نیست.", show_alert=True)
+        return
+    await publish_announcement(callback.message, callback.from_user.id, bot, state, expected_kind, "")
+    await callback.answer("بدون توضیحات ثبت شد.")
+
+
+async def publish_announcement(message: Message, user_id: int, bot: Bot, state: dict, kind: str, description: str) -> None:
+    url = state["url"]
+    if kind == "post":
+        caption = "🎬 ویدیوی جدید آپلود شد دوستان!"
+        if description:
+            caption += f"\n\n{description}"
+        caption += "\n\nبرای دیدنش روی دکمه زیر بزنید 👇"
+        try:
+            await bot.send_photo(
+                chat_id=CHANNEL_ID,
+                photo=state["photo"],
+                caption=caption,
+                reply_markup=url_button("🎬 دیدن ویدیو", url, style="danger"),
+            )
+            states.pop(user_id, None)
+            await message.answer("رفت تو کانال ✅", reply_markup=admin_keyboard())
+        except Exception:
+            log.exception("Video announcement failed")
+            await message.answer("نشد پستش کنم. دسترسی ربات به کانال رو چک کن.", reply_markup=admin_keyboard())
+    else:
+        caption = "🔴 لایو شدیم دوستان!"
+        if description:
+            caption += f"\n\n{description}"
+        caption += "\n\nبرای اومدن به لایو روی دکمه بزنید 👇"
+        try:
+            if state.get("photo"):
+                await bot.send_photo(
+                    chat_id=CHANNEL_ID,
+                    photo=state["photo"],
+                    caption=caption,
+                    reply_markup=url_button("🔴 ورود به لایو", url, style="danger"),
+                )
+            else:
+                await bot.send_message(
+                    chat_id=CHANNEL_ID,
+                    text=caption,
+                    reply_markup=url_button("🔴 ورود به لایو", url, style="danger"),
+                )
+            states.pop(user_id, None)
+            await message.answer("اعلان لایو رفت تو کانال 🔴", reply_markup=admin_keyboard())
+        except Exception:
+            log.exception("Live announcement failed")
+            await message.answer("نشد اعلام لایو رو بفرستم. دسترسی ربات به کانال رو چک کن.", reply_markup=admin_keyboard())
+
+
 @dp.message()
 async def handle_messages(message: Message, bot: Bot):
     user_id = message.from_user.id
@@ -293,10 +389,12 @@ async def handle_messages(message: Message, bot: Bot):
             target = state["target"]
             states.pop(user_id, None)
             try:
+                await bot.send_message(target, "پاسخ پیام ناشناس شما:")
                 await bot.copy_message(
                     chat_id=target,
                     from_chat_id=message.chat.id,
                     message_id=message.message_id,
+                    reply_markup=anonymous_reply_keyboard(),
                 )
                 await message.answer("جوابت رفت براش ✅", reply_markup=admin_keyboard())
             except Exception:
@@ -321,18 +419,9 @@ async def handle_messages(message: Message, bot: Bot):
             if not valid_url(url):
                 await message.answer("لینک کامل رو با https:// بفرست.", reply_markup=cancel_keyboard())
                 return
-            try:
-                await bot.send_photo(
-                    chat_id=CHANNEL_ID,
-                    photo=state["photo"],
-                    caption="🎬 ویدیوی جدید آپلود شد دوستان!\n\nبرای دیدنش روی دکمه زیر بزنید 👇",
-                    reply_markup=url_button("🎬 دیدن ویدیو", url, style="danger"),
-                )
-                states.pop(user_id, None)
-                await message.answer("رفت تو کانال ✅", reply_markup=admin_keyboard())
-            except Exception:
-                log.exception("Video announcement failed")
-                await message.answer("نشد پستش کنم. دسترسی ربات به کانال رو چک کن.", reply_markup=admin_keyboard())
+            state["url"] = url
+            state["step"] = "post_description"
+            await message.answer("توضیحات پست رو بفرست", reply_markup=skip_description_keyboard("post"))
             return
 
         if step == "live_photo":
@@ -352,26 +441,23 @@ async def handle_messages(message: Message, bot: Bot):
             if not valid_url(url):
                 await message.answer("لینک کامل لایو رو با https:// بفرست.", reply_markup=cancel_keyboard())
                 return
-            caption = "🔴 لایو شدیم دوستان!\n\nبرای اومدن به لایو روی دکمه بزنید 👇"
-            try:
-                if state.get("photo"):
-                    await bot.send_photo(
-                        chat_id=CHANNEL_ID,
-                        photo=state["photo"],
-                        caption=caption,
-                        reply_markup=url_button("🔴 ورود به لایو", url, style="danger"),
-                    )
-                else:
-                    await bot.send_message(
-                        chat_id=CHANNEL_ID,
-                        text=caption,
-                        reply_markup=url_button("🔴 ورود به لایو", url, style="danger"),
-                    )
-                states.pop(user_id, None)
-                await message.answer("اعلان لایو رفت تو کانال 🔴", reply_markup=admin_keyboard())
-            except Exception:
-                log.exception("Live announcement failed")
-                await message.answer("نشد اعلام لایو رو بفرستم. دسترسی ربات به کانال رو چک کن.", reply_markup=admin_keyboard())
+            state["url"] = url
+            state["step"] = "live_description"
+            await message.answer("توضیحات لایو رو بفرست", reply_markup=skip_description_keyboard("live"))
+            return
+
+        if step == "post_description":
+            if not message.text:
+                await message.answer("توضیحات پست رو به صورت متن بفرست یا «بدون توضیحات» رو بزن.", reply_markup=skip_description_keyboard("post"))
+                return
+            await publish_announcement(message, user_id, bot, state, "post", message.text.strip())
+            return
+
+        if step == "live_description":
+            if not message.text:
+                await message.answer("توضیحات لایو رو به صورت متن بفرست یا «بدون توضیحات» رو بزن.", reply_markup=skip_description_keyboard("live"))
+                return
+            await publish_announcement(message, user_id, bot, state, "live", message.text.strip())
             return
 
     if is_admin(user_id):
