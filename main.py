@@ -21,9 +21,9 @@ ADMIN_IDS = {
 }
 DB_PATH = os.getenv("DB_PATH", "data/bot.db")
 BOT_USERNAME = "Arminazizibot"
+# موقتاً فقط کانال تست برای جوین اجباری فعال است.
 REQUIRED_CHANNELS = (
-    ("@tec_show", "https://t.me/tec_show", "کانال اول"),
-    ("@Vasetearminazizi", "https://t.me/Vasetearminazizi", "کانال دوم"),
+    ("@sjjsjshsbns", "https://t.me/sjjsjshsbns", "کانال تست"),
 )
 
 logging.basicConfig(
@@ -62,9 +62,8 @@ def cancel_keyboard() -> InlineKeyboardMarkup:
 
 def join_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="عضویت در کانال اول", url=REQUIRED_CHANNELS[0][1], style="primary")],
-        [InlineKeyboardButton(text="عضویت در کانال دوم", url=REQUIRED_CHANNELS[1][1], style="primary")],
-        [InlineKeyboardButton(text="✅ عضو شدم", callback_data="join:check", style="success")],
+        [InlineKeyboardButton(text="عضویت در کانال تست", url=REQUIRED_CHANNELS[0][1], style="primary")],
+        [InlineKeyboardButton(text="عضو شدم", callback_data="join:check", style="success")],
     ])
 
 
@@ -188,7 +187,8 @@ async def start(message: Message, bot: Bot):
     states.pop(user_id, None)
 
     if is_admin(user_id):
-        await message.answer("سلام 👋 خوش اومدی", reply_markup=admin_keyboard())
+        admin_name = message.from_user.first_name or "ادمین"
+        await message.answer(f"{admin_name} عزیز خوش اومدی به پنل مدیریت", reply_markup=admin_keyboard())
         return
 
     if payload in {"anon", "1"}:
@@ -205,7 +205,8 @@ async def start(message: Message, bot: Bot):
 @dp.message(Command("panel"))
 async def panel(message: Message):
     if is_admin(message.from_user.id):
-        await message.answer("سلام 👋 خوش اومدی", reply_markup=admin_keyboard())
+        admin_name = message.from_user.first_name or "ادمین"
+        await message.answer(f"{admin_name} عزیز خوش اومدی به پنل مدیریت", reply_markup=admin_keyboard())
 
 
 @dp.callback_query(F.data == "anon:start")
