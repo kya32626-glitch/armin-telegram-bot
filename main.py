@@ -173,7 +173,7 @@ async def start_anonymous_flow(message: Message, bot: Bot) -> None:
         return
     if not await user_joined_required_channels(bot, user_id):
         await message.answer(
-            "برای ارسال پیام، اول عضو هر دو کانال شو 👇",
+            "برای استفاده از ربات وارد کانال‌های زیر شوید 👇",
             reply_markup=join_keyboard(),
         )
         return
@@ -188,7 +188,7 @@ async def start(message: Message, bot: Bot):
     states.pop(user_id, None)
 
     if is_admin(user_id):
-        await message.answer("سلام 👋\nپنل آرمین 👇", reply_markup=admin_keyboard())
+        await message.answer("سلام 👋 خوش اومدی", reply_markup=admin_keyboard())
         return
 
     if payload in {"anon", "1"}:
@@ -205,7 +205,7 @@ async def start(message: Message, bot: Bot):
 @dp.message(Command("panel"))
 async def panel(message: Message):
     if is_admin(message.from_user.id):
-        await message.answer("پنل آرمین 👇", reply_markup=admin_keyboard())
+        await message.answer("سلام 👋 خوش اومدی", reply_markup=admin_keyboard())
 
 
 @dp.callback_query(F.data == "anon:start")
@@ -218,7 +218,7 @@ async def anonymous_button(callback: CallbackQuery, bot: Bot):
         return
     if not await user_joined_required_channels(bot, callback.from_user.id):
         await callback.message.answer(
-            "اول عضو این دوتا کانال شو 👇",
+            "برای استفاده از ربات وارد کانال‌های زیر شوید 👇",
             reply_markup=join_keyboard(),
         )
         await callback.answer()
@@ -256,7 +256,7 @@ async def admin_menu_action(callback: CallbackQuery):
         await callback.message.answer(f"تا الان {count} تا پیام ناشناس اومده 📩")
     elif action == "link":
         link = f"https://t.me/{BOT_USERNAME}?start=anon"
-        await callback.message.answer(f"اینم لینک چت ناشناس آرمین 👇\n{link}")
+        await callback.message.answer(f"لینک چت ناشناس:\n{link}")
     elif action == "post":
         states[callback.from_user.id] = {"step": "post_photo"}
         await callback.message.answer("کاور ویدیوی جدید رو بفرست 🖼", reply_markup=cancel_keyboard())
@@ -385,7 +385,7 @@ async def handle_messages(message: Message, bot: Bot):
         return
     if not await user_joined_required_channels(bot, user_id):
         states.pop(user_id, None)
-        await message.answer("برای ادامه، اول عضو هر دو کانال شو 👇", reply_markup=join_keyboard())
+        await message.answer("برای استفاده از ربات وارد کانال‌های زیر شوید 👇", reply_markup=join_keyboard())
         return
     if await is_blocked(user_id):
         states.pop(user_id, None)
